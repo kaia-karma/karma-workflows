@@ -1,0 +1,212 @@
+name: Deploy Cloud Run
+
+on:
+  workflow_call:
+    inputs:
+      service-name:
+        description: 'Cloud Run service name'
+        type: string
+        required: true
+      region:
+        description: 'GCP region'
+        type: string
+        required: false
+        default: 'europe-west1'
+      node-version:
+        description: 'Node.js version'
+        type: string
+        required: false
+        default: '22'
+      working-directory:
+        description: 'Working directory'
+        type: string
+        required: false
+        default: '.'
+      memory:
+        description: 'Memory allocation (e.g. 512Mi, 1Gi)'
+        type: string
+        required: false
+        default: '512Mi'
+      timeout:
+        description: 'Max request timeout in seconds'
+        type: number
+        required: false
+        default: 3600
+      vpc-connector:
+        description: 'VPC connector name'
+        type: string
+        required: false
+      min-instances:
+        description: 'Minimum number of instances'
+        type: number
+        required: false
+        default: 0
+      max-instances:
+        description: 'Maximum number of instances'
+        type: number
+        required: false
+        default: 1
+      concurrency:
+        description: 'Maximum concurrent requests per instance'
+        type: number
+        required: false
+        default: 80
+      env-vars:
+        description: 'Comma-separated KEY=value pairs for environment variables'
+        type: string
+        required: false
+      package-manager:
+        description: 'Package manager to use (npm or bun)'
+        type: string
+        required: false
+        default: 'npm'
+    secrets:
+      NPM_TOKEN:
+        description: 'NPM token for private packages'
+        required: true
+      GCP_SA_KEY:
+        description: 'GCP Service Account key'
+        required: true
+
+jobs:
+  deploy:
+    name: Deploy to Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine environment and GCP project
+        id: env
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          BRANCH=${GITHUB_REF#refs/heads/}
+
+          if [[ "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == "refs/heads/master" ]]; then
+            echo "environment=production" >> $GITHUB_OUTPUT
+            echo "project=karma-production-55cdd06e" >> $GITHUB_OUTPUT
+            echo "image-tag=prod-${GITHUB_SHA}" >> $GITHUB_OUTPUT
+          elif [[ "$GITHUB_REF" == "refs/heads/beta" ]]; then
+            echo "environment=beta" >> $GITHUB_OUTPUT
+            echo "project=karma-beta-971006ad" >> $GITHUB_OUTPUT
+            echo "image-tag=beta-${GITHUB_SHA}" >> $GITHUB_OUTPUT
+          elif [[ "$GITHUB_REF" == "refs/heads/dev" || "$GITHUB_REF" == "refs/heads/develop" ]]; then
+            echo "environment=development" >> $GITHUB_OUTPUT
+            echo "project=karma-development-513f2d47" >> $GITHUB_OUTPUT
+            echo "image-tag=dev-${GITHUB_SHA}" >> $GITHUB_OUTPUT
+          else
+            echo "should-skip=true" >> $GITHUB_OUTPUT
+            echo "No deployment branch matched for ref: ${GITHUB_REF}"
+            exit 0
+          fi
+
+          echo "should-skip=false" >> $GITHUB_OUTPUT
+
+      - name: Setup Node.js
+        if: steps.env.outputs.should-skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Setup Bun
+        if: steps.env.outputs.should-skip != 'true' && inputs.package-manager == 'bun'
+        uses: oven-sh/setup-bun@v1
+
+      - name: Configure NPM for private packages
+        if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
+        run: echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > .npmrc
+
+      - name: Install dependencies
+        if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [[ "${{ inputs.package-manager }}" == "bun" ]]; then
+            bun install --frozen-lockfile
+          else
+            npm ci
+          fi
+
+      - name: Build
+        if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
+        run: npm run build
+
+      - name: Authenticate to Google Cloud
+        if: steps.env.outputs.should-skip != 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        if: steps.env.outputs.should-skip != 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build Docker image with Cloud Build
+        if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          IMAGE="europe-docker.pkg.dev/karma-infrastructure-665f84eb/eu.gcr.io/${{ inputs.service-name }}:${{ steps.env.outputs.image-tag }}"
+          echo "IMAGE=${IMAGE}" >> $GITHUB_ENV
+
+          gcloud builds submit \
+            --tag "${IMAGE}" \
+            --project karma-infrastructure-665f84eb \
+            --quiet
+
+      - name: Deploy to Cloud Run
+        if: steps.env.outputs.should-skip != 'true'
+        run: |
+          PROJECT="${{ steps.env.outputs.project }}"
+          REGION="${{ inputs.region }}"
+          SERVICE="${{ inputs.service-name }}"
+
+          DEPLOY_CMD="gcloud run deploy ${SERVICE}"
+          DEPLOY_CMD="${DEPLOY_CMD} --image=${IMAGE}"
+          DEPLOY_CMD="${DEPLOY_CMD} --region=${REGION}"
+          DEPLOY_CMD="${DEPLOY_CMD} --project=${PROJECT}"
+          DEPLOY_CMD="${DEPLOY_CMD} --memory=${{ inputs.memory }}"
+          DEPLOY_CMD="${DEPLOY_CMD} --timeout=${{ inputs.timeout }}"
+          DEPLOY_CMD="${DEPLOY_CMD} --min-instances=${{ inputs.min-instances }}"
+          DEPLOY_CMD="${DEPLOY_CMD} --max-instances=${{ inputs.max-instances }}"
+          DEPLOY_CMD="${DEPLOY_CMD} --concurrency=${{ inputs.concurrency }}"
+          DEPLOY_CMD="${DEPLOY_CMD} --platform=managed"
+          DEPLOY_CMD="${DEPLOY_CMD} --no-allow-unauthenticated"
+
+          # Add VPC connector if provided
+          if [ -n "${{ inputs.vpc-connector }}" ]; then
+            DEPLOY_CMD="${DEPLOY_CMD} --vpc-connector=${{ inputs.vpc-connector }}"
+          fi
+
+          # Add env vars only if explicitly provided
+          if [ -n "${{ inputs.env-vars }}" ]; then
+            DEPLOY_CMD="${DEPLOY_CMD} --update-env-vars=${{ inputs.env-vars }}"
+          fi
+
+          DEPLOY_CMD="${DEPLOY_CMD} --quiet"
+
+          echo "Deploying with command: ${DEPLOY_CMD}"
+          eval ${DEPLOY_CMD}
+
+      - name: Deployment Summary
+        if: steps.env.outputs.should-skip != 'true'
+        run: |
+          ENV="${{ steps.env.outputs.environment }}"
+          PROJECT="${{ steps.env.outputs.project }}"
+          SERVICE="${{ inputs.service-name }}"
+          REGION="${{ inputs.region }}"
+
+          echo "## Cloud Run Deployed Successfully" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Deployment Details" >> $GITHUB_STEP_SUMMARY
+          echo "- **Service:** ${SERVICE}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Environment:** \`${ENV}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Project:** ${PROJECT}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Region:** ${REGION}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image:** \`${IMAGE}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Memory:** ${{ inputs.memory }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Timeout:** ${{ inputs.timeout }}s" >> $GITHUB_STEP_SUMMARY
+          echo "- **Instances:** ${{ inputs.min-instances }}-${{ inputs.max-instances }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Concurrency:** ${{ inputs.concurrency }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Service URL" >> $GITHUB_STEP_SUMMARY
+          echo "https://console.cloud.google.com/run/detail/${REGION}/${SERVICE}/revisions?project=${PROJECT}" >> $GITHUB_STEP_SUMMARY
