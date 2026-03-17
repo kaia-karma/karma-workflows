@@ -145,12 +145,15 @@ jobs:
         if: steps.env.outputs.should-skip != 'true'
         working-directory: ${{ inputs.working-directory }}
         run: |
-          IMAGE="europe-docker.pkg.dev/karma-infrastructure-665f84eb/eu.gcr.io/${{ inputs.service-name }}:${{ steps.env.outputs.image-tag }}"
+          PROJECT="${{ steps.env.outputs.project }}"
+          REGION="${{ inputs.region }}"
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/cloud-run-source-deploy/${{ inputs.service-name }}:${{ steps.env.outputs.image-tag }}"
           echo "IMAGE=${IMAGE}" >> $GITHUB_ENV
 
           gcloud builds submit \
             --tag "${IMAGE}" \
-            --project karma-infrastructure-665f84eb \
+            --project "${PROJECT}" \
+            --region "${REGION}" \
             --quiet
 
       - name: Deploy to Cloud Run
