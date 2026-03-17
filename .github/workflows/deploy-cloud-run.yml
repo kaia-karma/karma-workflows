@@ -141,6 +141,18 @@ jobs:
         if: steps.env.outputs.should-skip != 'true'
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Prepare source for Cloud Build
+        if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          # Create .gcloudignore so .npmrc is included in the upload
+          # (default behavior uses .gitignore which excludes .npmrc)
+          cat > .gcloudignore << 'IGNORE'
+          node_modules/
+          .git/
+          .env
+          IGNORE
+
       - name: Deploy to Cloud Run
         if: steps.env.outputs.should-skip != 'true'
         working-directory: ${{ inputs.working-directory }}
