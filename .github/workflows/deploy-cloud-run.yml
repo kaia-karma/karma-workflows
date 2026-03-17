@@ -141,30 +141,16 @@ jobs:
         if: steps.env.outputs.should-skip != 'true'
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build Docker image with Cloud Build
-        if: steps.env.outputs.should-skip != 'true'
-        working-directory: ${{ inputs.working-directory }}
-        run: |
-          PROJECT="${{ steps.env.outputs.project }}"
-          REGION="${{ inputs.region }}"
-          IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/cloud-run-source-deploy/${{ inputs.service-name }}:${{ steps.env.outputs.image-tag }}"
-          echo "IMAGE=${IMAGE}" >> $GITHUB_ENV
-
-          gcloud builds submit \
-            --tag "${IMAGE}" \
-            --project "${PROJECT}" \
-            --region "${REGION}" \
-            --quiet
-
       - name: Deploy to Cloud Run
         if: steps.env.outputs.should-skip != 'true'
+        working-directory: ${{ inputs.working-directory }}
         run: |
           PROJECT="${{ steps.env.outputs.project }}"
           REGION="${{ inputs.region }}"
           SERVICE="${{ inputs.service-name }}"
 
           DEPLOY_CMD="gcloud run deploy ${SERVICE}"
-          DEPLOY_CMD="${DEPLOY_CMD} --image=${IMAGE}"
+          DEPLOY_CMD="${DEPLOY_CMD} --source=."
           DEPLOY_CMD="${DEPLOY_CMD} --region=${REGION}"
           DEPLOY_CMD="${DEPLOY_CMD} --project=${PROJECT}"
           DEPLOY_CMD="${DEPLOY_CMD} --memory=${{ inputs.memory }}"
@@ -187,7 +173,7 @@ jobs:
 
           DEPLOY_CMD="${DEPLOY_CMD} --quiet"
 
-          echo "Deploying with command: ${DEPLOY_CMD}"
+          echo "Deploying ${SERVICE} to ${PROJECT} (${REGION})"
           eval ${DEPLOY_CMD}
 
       - name: Deployment Summary
@@ -205,7 +191,7 @@ jobs:
           echo "- **Environment:** \`${ENV}\`" >> $GITHUB_STEP_SUMMARY
           echo "- **Project:** ${PROJECT}" >> $GITHUB_STEP_SUMMARY
           echo "- **Region:** ${REGION}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Image:** \`${IMAGE}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** \`${GITHUB_SHA::8}\`" >> $GITHUB_STEP_SUMMARY
           echo "- **Memory:** ${{ inputs.memory }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Timeout:** ${{ inputs.timeout }}s" >> $GITHUB_STEP_SUMMARY
           echo "- **Instances:** ${{ inputs.min-instances }}-${{ inputs.max-instances }}" >> $GITHUB_STEP_SUMMARY
