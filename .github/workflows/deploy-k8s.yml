@@ -53,8 +53,10 @@ jobs:
           repository: ${{ inputs.gitops-repo }}
           token: ${{ secrets.GITOPS_TOKEN }}
           ref: ${{ inputs.gitops-branch }}
-      
+          path: gitops-repo
+
       - name: Update Kubernetes manifests
+        working-directory: gitops-repo
         run: |
           ENV="${{ inputs.environment }}"
           IMAGE_TAG="${{ inputs['image-tag'] }}"
@@ -113,19 +115,20 @@ jobs:
           path: source-repo
 
       - name: Update additional Kubernetes configs
+        working-directory: gitops-repo
         run: |
           ENV="${{ inputs.environment }}"
           SERVICE_NAME="${{ inputs['service-name'] }}"
-          
+
           # Check if source repo has kubernetes configs
-          if [ -d "../../source-repo/kubernetes/overlays/${ENV}" ]; then
+          if [ -d "../source-repo/kubernetes/overlays/${ENV}" ]; then
             echo "🔧 Found kubernetes configs in source repo at kubernetes/overlays/${ENV}"
-            
+
             # We're currently in gitops repo, in the SERVICE_NAME/ENV directory
             echo "📁 Current gitops directory: $(pwd)"
-            echo "📂 Source configs directory: ../../source-repo/kubernetes/overlays/${ENV}"
+            echo "📂 Source configs directory: ../source-repo/kubernetes/overlays/${ENV}"
             echo "📋 Available source config files:"
-            ls -la "../../source-repo/kubernetes/overlays/${ENV}/" || echo "  (empty or no files)"
+            ls -la "../source-repo/kubernetes/overlays/${ENV}/" || echo "  (empty or no files)"
             
             # Function to replace a resource section in manifest.yaml
             replace_resource_in_manifest() {
@@ -174,13 +177,13 @@ jobs:
             }
             
             # Update ConfigMap in manifest.yaml
-            replace_resource_in_manifest "../../source-repo/kubernetes/overlays/${ENV}/configmap.yaml" "ConfigMap" "${SERVICE_NAME}"
+            replace_resource_in_manifest "../source-repo/kubernetes/overlays/${ENV}/configmap.yaml" "ConfigMap" "${SERVICE_NAME}"
             
             # Update Ingress in manifest.yaml  
-            replace_resource_in_manifest "../../source-repo/kubernetes/overlays/${ENV}/ingress.yaml" "Ingress" "${SERVICE_NAME}"
+            replace_resource_in_manifest "../source-repo/kubernetes/overlays/${ENV}/ingress.yaml" "Ingress" "${SERVICE_NAME}"
             
             # Update Service in manifest.yaml
-            replace_resource_in_manifest "../../source-repo/kubernetes/overlays/${ENV}/service.yaml" "Service" "${SERVICE_NAME}"
+            replace_resource_in_manifest "../source-repo/kubernetes/overlays/${ENV}/service.yaml" "Service" "${SERVICE_NAME}"
             
             echo "✅ Config update complete. Updated files:"
             ls -la *.yaml 2>/dev/null || echo "  (no yaml files found)"
@@ -188,18 +191,19 @@ jobs:
           else
             echo "ℹ️ No kubernetes/overlays/${ENV} directory found in source repo, skipping config updates"
             echo "📂 Available directories in source repo:"
-            ls -la ../../source-repo/ 2>/dev/null || true
-            if [ -d "../../source-repo/kubernetes" ]; then
+            ls -la ../source-repo/ 2>/dev/null || true
+            if [ -d "../source-repo/kubernetes" ]; then
               echo "📂 Available kubernetes directories:"
-              ls -la ../../source-repo/kubernetes/ 2>/dev/null || true
-              if [ -d "../../source-repo/kubernetes/overlays" ]; then
+              ls -la ../source-repo/kubernetes/ 2>/dev/null || true
+              if [ -d "../source-repo/kubernetes/overlays" ]; then
                 echo "📂 Available overlay environments:"
-                ls -la ../../source-repo/kubernetes/overlays/ 2>/dev/null || true
+                ls -la ../source-repo/kubernetes/overlays/ 2>/dev/null || true
               fi
             fi
           fi
 
       - name: Commit and push changes
+        working-directory: gitops-repo
         run: |
           set -euo pipefail
           git config user.name "GitHub Actions"
