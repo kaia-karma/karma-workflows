@@ -69,6 +69,11 @@ on:
         type: string
         required: false
         default: 'npm'
+      kaia-notify:
+        description: 'Notify Kaia on successful deployment'
+        type: boolean
+        required: false
+        default: false
     secrets:
       NPM_TOKEN:
         description: 'NPM token'
@@ -84,6 +89,9 @@ on:
         required: false
       SLACK_WEBHOOK_URL:
         description: 'Slack webhook URL for notifications'
+        required: false
+      KAIA_WEBHOOK_TOKEN:
+        description: 'Kaia webhook token for deploy notifications'
         required: false
       VITE_ABLY_API_KEY:
         description: 'Ably API key for frontend realtime features'
@@ -154,3 +162,21 @@ jobs:
     secrets:
       GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  notify-kaia:
+    needs: [determine-environment, deploy]
+    if: |
+      always() &&
+      inputs.kaia-notify == true &&
+      needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Kaia
+        env:
+          KAIA_WEBHOOK_TOKEN: ${{ secrets.KAIA_WEBHOOK_TOKEN }}
+        run: |
+          curl -s -X POST https://hooks.heykaia.ai/hooks/agent \
+            -H "Authorization: Bearer ${KAIA_WEBHOOK_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"name\":\"Deploy: ${{ github.event.repository.name }}\",\"message\":\"Deployment to ${{ needs.determine-environment.outputs.environment }} complete. repo=${{ github.event.repository.name }} env=${{ needs.determine-environment.outputs.environment }} sha=${{ github.sha }} actor=${{ github.actor }} commit_url=${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }} run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\",\"deliver\":false}" \
+            || echo "Kaia webhook failed (non-blocking)"
